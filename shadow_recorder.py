@@ -41,6 +41,13 @@ _FFPROBE = shutil.which("ffprobe", path=os.environ.get("PATH","") + ":/opt/homeb
 # 蓝牙麦录到的声音比画面晚 ~0.2s（HFP 传输延迟），内置/有线麦没有此延迟，可设 0。
 MIC_SYNC_LEAD_S = 0.20
 
+# Balance speech only in the listening mix. Preserve both isolated tracks.
+def _speech_mix(system, mic, output):
+    return (f"[{mic}]highpass=f=75,dynaudnorm=f=150:g=9:p=0.8:m=5:r=0.12:b=1,"
+            "pan=stereo|c0=c0|c1=c0[voice];"
+            f"[{system}][voice]amix=inputs=2:normalize=0:weights=0.55 1,"
+            f"alimiter=limit=0.85:level=false:latency=true[{output}]")
+
 import sounddevice as sd
 import wave
 
@@ -646,7 +653,7 @@ def merge_and_save(scr_video, cam_video, sys_wav, mic_wav, output, signals: Merg
             sd_pre = f"[{sys_in}:a]adelay={delay_ms}:all=1," if delay_ms > 0 else f"[{sys_in}:a]"
             filters.append(f"{sd_pre}asplit=2[sa_mix][sa_out]")
             filters.append(f"[{mic_in}:a]atrim=start={MIC_SYNC_LEAD_S:.3f},asetpts=PTS-STARTPTS,asplit=2[ma_mix][ma_out]")
-            filters.append("[sa_mix][ma_mix]amix=inputs=2:duration=longest[mixed0]")
+            filters.append(_speech_mix("sa_mix", "ma_mix", "mixed0"))
             filters.append(f"[mixed0]volume={vol_mix:.3f}[mixed]")
             filters.append(f"[sa_out]volume={vol_sys:.3f}[sysout]")
             filters.append(f"[ma_out]volume={vol_mic:.3f}[micout]")
@@ -1816,7 +1823,7 @@ class EditorPanel(QWidget):
                 if has_s and has_m:
                     pre = f"[0:a]adelay={ms}:all=1[s];" if ms > 0 else "[0:a]anull[s];"
                     a = run_load(['-i', sys_path, '-i', mic_path, '-filter_complex',
-                                  pre + "[s][1:a]amix=inputs=2:duration=longest[a]", '-map', '[a]'], 'mix')
+                                  pre + _speech_mix("s", "1:a", "a"), '-map', '[a]'], 'mix')
                     if a is not None: self._audio['mix'] = a
                 if has_s:
                     ex = ['-i', sys_path]
